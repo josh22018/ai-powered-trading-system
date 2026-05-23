@@ -16,7 +16,7 @@ import asyncio
 import time
 from collections import deque
 from dataclasses import dataclass, field
-from typing import Any, Deque, Dict, List, Optional
+from typing import Any, Deque, Dict, List, Optional, Tuple
 
 
 # ---------------------------------------------------------------------------
@@ -39,6 +39,10 @@ class IndicatorSnapshot:
     ema_price: float            # short-term EMA of mid price
     momentum: float             # mid_price - ema_price
     vwap: float                 # cumulative VWAP approximation
+    rsi: float = 50.0           # Relative Strength Index [0, 100]
+    bb_upper: float = 0.0       # Bollinger Band upper
+    bb_mid: float = 0.0         # Bollinger Band middle (SMA-20)
+    bb_lower: float = 0.0       # Bollinger Band lower
 
 
 @dataclass
@@ -64,6 +68,11 @@ class Position:
     realized_pnl: float = 0.0
     open_time: float = field(default_factory=time.time)
     trade_count: int = 0
+    # Per-position risk controls
+    stop_loss: Optional[float] = None
+    take_profit: Optional[float] = None
+    trailing_stop_distance: Optional[float] = None
+    peak_favorable_price: float = 0.0
 
 
 @dataclass
@@ -124,6 +133,16 @@ class EngineState:
             t: deque(maxlen=500) for t in tickers
         }
 
+        # News headlines per ticker — updated by NewsAgent
+        self.news: Dict[str, List[Dict[str, Any]]] = {t: [] for t in tickers}
+
+        # Equity curve — (timestamp, equity) sampled at ~1 Hz
+        self.equity_history: Deque[Tuple[float, float]] = deque(maxlen=1000)
+        self._last_equity_record: float = 0.0
+
+        # Trade journal — one entry per closed trade
+        self.trade_log: Deque[Dict[str, Any]] = deque(maxlen=500)
+
         # Agent liveness counters
         self.agent_ticks: Dict[str, int] = {
             'analyst': 0, 'oracle': 0, 'strategist': 0, 'guardian': 0, 'sentiment': 0
@@ -148,6 +167,54 @@ class EngineState:
         ts = time.strftime('%H:%M:%S')
         self.log.append(f'[{ts}] [{agent}] {msg}')
 
+    def record_equity(self) -> None:
+        """Append current equity to history at most once per second."""
+        now = time.time()
+        if now - self._last_equity_record >= 1.0:
+            self.equity_history.append((now, self.equity))
+            self._last_equity_record = now
+
+    def compute_analytics(self) -> Dict[str, Any]:
+        """Compute performance metrics from the trade journal."""
+        trades = list(self.trade_log)
+        if not trades:
+            return {
+                'total_trades': 0, 'win_count': 0, 'loss_count': 0,
+                'win_rate_pct': 0.0, 'avg_pnl': 0.0,
+                'avg_win': 0.0, 'avg_loss': 0.0,
+                'sharpe_ratio': 0.0, 'sortino_ratio': 0.0,
+                'avg_hold_seconds': 0.0, 'gross_pnl': 0.0,
+            }
+        pnls = [t['pnl'] for t in trades]
+        wins = [p for p in pnls if p > 0]
+        losses = [p for p in pnls if p <= 0]
+        hold_times = [t.get('hold_seconds', 0.0) for t in trades]
+        n = len(pnls)
+        mean_pnl = sum(pnls) / n
+        variance = sum((p - mean_pnl) ** 2 for p in pnls) / max(n - 1, 1)
+        std_pnl = variance ** 0.5
+        # Annualise assuming intraday cadence (~252 trading days)
+        sharpe = (mean_pnl / std_pnl * (252 ** 0.5)) if std_pnl > 0 else 0.0
+        neg = [p for p in pnls if p < 0]
+        if neg:
+            downside_dev = (sum(p ** 2 for p in neg) / n) ** 0.5
+            sortino = (mean_pnl / downside_dev * (252 ** 0.5)) if downside_dev > 0 else 0.0
+        else:
+            sortino = 9.99  # no losing trades
+        return {
+            'total_trades': n,
+            'win_count': len(wins),
+            'loss_count': len(losses),
+            'win_rate_pct': round(len(wins) / n * 100, 1),
+            'avg_pnl': round(mean_pnl, 2),
+            'avg_win': round(sum(wins) / len(wins), 2) if wins else 0.0,
+            'avg_loss': round(sum(losses) / len(losses), 2) if losses else 0.0,
+            'sharpe_ratio': round(sharpe, 3),
+            'sortino_ratio': round(sortino, 3),
+            'avg_hold_seconds': round(sum(hold_times) / len(hold_times), 1),
+            'gross_pnl': round(sum(pnls), 2),
+        }
+
     @property
     def total_unrealized_pnl(self) -> float:
         """Sum of unrealized P&L across all open positions."""
@@ -167,6 +234,7 @@ class EngineState:
 
     def to_dict(self) -> Dict[str, Any]:
         """Serialise full state to a JSON-friendly dict for the dashboard."""
+        self.record_equity()
 
         def _sig(s: Optional[Signal]) -> Optional[Dict]:
             if s is None:
@@ -194,6 +262,10 @@ class EngineState:
                 'ema_price': round(i.ema_price, 4),
                 'momentum': round(i.momentum, 4),
                 'vwap': round(i.vwap, 4),
+                'rsi': round(i.rsi, 2),
+                'bb_upper': round(i.bb_upper, 4),
+                'bb_mid': round(i.bb_mid, 4),
+                'bb_lower': round(i.bb_lower, 4),
                 'timestamp_ns': i.timestamp_ns,
             }
 
@@ -252,4 +324,8 @@ class EngineState:
             'investments': [_inv(i) for i in list(self.user_investments)],
             'agent_ticks': dict(self.agent_ticks),
             'log': list(self.log)[-50:],   # last 50 lines only
+            'equity_history': [[round(ts, 3), round(eq, 2)]
+                               for ts, eq in list(self.equity_history)[-200:]],
+            'trade_log': list(self.trade_log)[-200:],
+            'analytics': self.compute_analytics(),
         }

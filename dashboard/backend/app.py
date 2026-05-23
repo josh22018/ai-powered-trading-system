@@ -106,7 +106,6 @@ def create_app(engine_state: EngineState) -> FastAPI:
             "balance": 1000000.0,
             "margin_used": 0.0
         })
-        return JSONResponse({'status': 'ok'})
 
     @app.get('/api/state')
     async def get_state() -> JSONResponse:
@@ -126,37 +125,37 @@ def create_app(engine_state: EngineState) -> FastAPI:
 
     @app.get('/api/analytics')
     async def get_analytics() -> JSONResponse:
-        """Return post-run analytics metrics."""
+        """Return performance analytics derived from the trade journal."""
         state: EngineState = app.state.engine
-        
-        # Calculate Win Rate
-        total_trades = 0
-        winning_trades = 0
-        losing_trades = 0
-        
-        async with state.lock_positions:
-            for ticker, pos in state.positions.items():
-                if pos:
-                    total_trades += pos.trade_count
-                    if pos.realized_pnl > 0:
-                        winning_trades += 1
-                    elif pos.realized_pnl < 0:
-                        losing_trades += 1
-                        
-        win_rate = 0.0
-        if total_trades > 0:
-            win_rate = (winning_trades / max(1, winning_trades + losing_trades)) * 100
-            
-        metrics = {
-            'initial_capital': state.initial_capital,
-            'current_equity': state.equity,
-            'total_return': state.equity - state.initial_capital,
-            'total_return_pct': ((state.equity - state.initial_capital) / state.initial_capital) * 100,
-            'max_drawdown_pct': state.total_drawdown_pct,
-            'total_trades': total_trades,
-            'win_rate_pct': win_rate
-        }
+        metrics = state.compute_analytics()
+        metrics.update({
+            'initial_capital':   state.initial_capital,
+            'current_equity':    round(state.equity, 2),
+            'total_return':      round(state.equity - state.initial_capital, 2),
+            'total_return_pct':  round((state.equity - state.initial_capital) / state.initial_capital * 100, 2),
+            'max_drawdown_pct':  round(state.total_drawdown_pct, 2),
+        })
         return JSONResponse(metrics)
+
+    @app.get('/api/trades')
+    async def get_trades() -> JSONResponse:
+        """Return the trade journal (last 100 closed trades)."""
+        state: EngineState = app.state.engine
+        return JSONResponse({'trades': list(state.trade_log)[-100:]})
+
+    @app.get('/api/news')
+    async def get_all_news() -> JSONResponse:
+        """Return latest headlines for all tickers."""
+        state: EngineState = app.state.engine
+        return JSONResponse({t: state.news.get(t, []) for t in state.tickers})
+
+    @app.get('/api/news/{ticker}')
+    async def get_ticker_news(ticker: str) -> JSONResponse:
+        """Return latest headlines for a single ticker."""
+        state: EngineState = app.state.engine
+        if ticker not in state.tickers:
+            return JSONResponse({'error': 'Ticker not found'}, status_code=404)
+        return JSONResponse({'ticker': ticker, 'articles': state.news.get(ticker, [])})
 
     @app.post('/api/invest')
     async def post_invest(request: Request) -> JSONResponse:
@@ -203,6 +202,37 @@ def create_app(engine_state: EngineState) -> FastAPI:
             
         return JSONResponse({'status': 'Spoofed snapshot injected', 'ticker': ticker})
 
+    @app.post('/api/trade')
+    async def post_trade(request: Request) -> JSONResponse:
+        """Manually open or close a position for a given ticker."""
+        from agents.strategist.position import open_position, close_position
+
+        body = await request.json()
+        ticker = body.get('ticker')
+        action = body.get('action')
+        state: EngineState = app.state.engine
+
+        if not ticker or ticker not in state.tickers:
+            return JSONResponse({'error': 'Invalid ticker'}, status_code=400)
+
+        async with state.lock_snapshots:
+            snap = state.snapshots.get(ticker, {})
+        price = snap.get('mid_price')
+
+        if action == 'CLOSE':
+            pnl, msg = close_position(state, ticker, price, reason='MANUAL')
+            if pnl is None:
+                return JSONResponse({'error': msg}, status_code=400)
+            return JSONResponse({'status': 'closed', 'pnl': pnl, 'message': msg})
+        elif action in ('BUY', 'SELL'):
+            side = 'LONG' if action == 'BUY' else 'SHORT'
+            result = open_position(state, ticker, side, price)
+            if result is None:
+                return JSONResponse({'error': 'Could not open position'}, status_code=400)
+            return JSONResponse({'status': 'opened', 'ticker': ticker, 'side': side, 'price': price})
+        else:
+            return JSONResponse({'error': 'action must be BUY, SELL, or CLOSE'}, status_code=400)
+
     @app.delete('/api/invest/{inv_id}')
     async def delete_invest(inv_id: str) -> JSONResponse:
         """Close/remove a simulated investment by ID."""
@@ -235,8 +265,8 @@ def create_app(engine_state: EngineState) -> FastAPI:
             while True:
                 payload = json.dumps(state.to_dict())
                 await ws.send_text(payload)
-                # 60fps equivalent sleep (~16ms) to power the 3D dashboard
-                await asyncio.sleep(0.016)
+                # 5fps state push (~200ms); Three.js animation loop runs via requestAnimationFrame independently
+                await asyncio.sleep(0.2)
         except WebSocketDisconnect:
             log.info('WebSocket client disconnected.')
         except Exception as exc:

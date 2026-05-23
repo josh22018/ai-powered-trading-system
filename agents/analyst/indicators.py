@@ -1,19 +1,18 @@
 """
 Technical indicator computation for the Analyst agent.
 
-All functions are pure (no side effects) and operate on raw order-book
-snapshot dicts produced by OrderBook.snapshot().
-
 Indicators computed:
   - order_imbalance   : signed bid/ask volume ratio  [-1, +1]
   - spread_pct        : bid-ask spread as % of mid price
   - momentum          : deviation of mid price from its short EMA
   - vwap              : running volume-weighted average price (stateful)
+  - rsi               : Relative Strength Index via Wilder smoothing (stateful)
+  - bb_upper/mid/lower: Bollinger Bands over a rolling window (stateful)
 """
 
 from __future__ import annotations
 
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 
 # ---------------------------------------------------------------------------
@@ -109,3 +108,69 @@ def update_vwap(
     if state['cum_vol'] == 0:
         return mid
     return state['cum_pv'] / state['cum_vol']
+
+
+def update_rsi(
+    price: float,
+    state: Dict[str, Any],
+    period: int = 14,
+) -> float:
+    """
+    Relative Strength Index via Wilder's exponential smoothing.
+
+    Returns a value in [0, 100]. Neutral (50) until enough prices are seen.
+    """
+    prices: List[float] = state.setdefault('prices', [])
+    prices.append(price)
+
+    if len(prices) < 2:
+        return 50.0
+
+    change = prices[-1] - prices[-2]
+    gain   = max(0.0, change)
+    loss   = max(0.0, -change)
+
+    if len(prices) <= period:
+        # Accumulate simple averages until warmup complete
+        all_gains  = [max(0.0, prices[i] - prices[i - 1]) for i in range(1, len(prices))]
+        all_losses = [max(0.0, prices[i - 1] - prices[i]) for i in range(1, len(prices))]
+        state['avg_gain'] = sum(all_gains)  / len(all_gains)
+        state['avg_loss'] = sum(all_losses) / len(all_losses)
+    else:
+        alpha = 1.0 / period
+        state['avg_gain'] = alpha * gain + (1.0 - alpha) * state.get('avg_gain', gain)
+        state['avg_loss'] = alpha * loss + (1.0 - alpha) * state.get('avg_loss', loss)
+
+    avg_loss = state['avg_loss']
+    if avg_loss == 0.0:
+        return 100.0
+    rs = state['avg_gain'] / avg_loss
+    return 100.0 - (100.0 / (1.0 + rs))
+
+
+def update_bb(
+    price: float,
+    state: Dict[str, Any],
+    period: int = 20,
+    num_std: float = 2.0,
+) -> Tuple[float, float, float]:
+    """
+    Bollinger Bands over a rolling window.
+
+    Returns (upper, mid, lower).
+    """
+    window: List[float] = state.setdefault('window', [])
+    window.append(price)
+    if len(window) > period:
+        window.pop(0)
+
+    n   = len(window)
+    mid = sum(window) / n
+    if n < 2:
+        fallback = price * 0.02
+        return mid + fallback, mid, mid - fallback
+
+    variance = sum((p - mid) ** 2 for p in window) / n
+    std      = variance ** 0.5
+    band     = num_std * std
+    return mid + band, mid, mid - band

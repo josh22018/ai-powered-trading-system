@@ -510,6 +510,52 @@
       font-size: 12px;
     }
 
+    /* ---- Manual trade buttons ---- */
+    .trade-btn {
+      flex: 1;
+      padding: 6px 4px;
+      font-size: 11px;
+      font-weight: 700;
+      font-family: var(--mono);
+      border-radius: 6px;
+      border: 1px solid transparent;
+      cursor: pointer;
+      letter-spacing: 0.5px;
+      transition: opacity 0.15s;
+    }
+    .trade-btn:hover { opacity: 0.8; }
+    .trade-buy  { background: rgba(74,222,128,0.15); color: var(--green); border-color: rgba(74,222,128,0.3); }
+    .trade-sell { background: rgba(248,113,113,0.15); color: var(--red);   border-color: rgba(248,113,113,0.3); }
+    .trade-close { background: rgba(100,116,139,0.15); color: #94a3b8; border-color: rgba(100,116,139,0.3); }
+
+    /* ---- Toast notifications ---- */
+    #toast-container {
+      position: fixed;
+      bottom: 24px;
+      right: 24px;
+      display: flex;
+      flex-direction: column-reverse;
+      gap: 8px;
+      z-index: 9999;
+      pointer-events: none;
+    }
+    .toast {
+      padding: 10px 16px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-family: var(--mono);
+      background: var(--panel);
+      border: 1px solid var(--border);
+      box-shadow: 0 4px 16px rgba(0,0,0,0.4);
+      animation: toastIn 0.25s ease;
+      max-width: 320px;
+    }
+    .toast.trade-open  { border-left: 3px solid var(--green); }
+    .toast.trade-close-t { border-left: 3px solid var(--accent); }
+    .toast.risk-halt   { border-left: 3px solid var(--red); }
+    .toast.manual-t    { border-left: 3px solid var(--yellow); }
+    @keyframes toastIn { from { opacity:0; transform:translateY(8px); } to { opacity:1; transform:translateY(0); } }
+
     .risk-reason {
       color: var(--text-dim);
       font-size: 11px;
@@ -1200,6 +1246,8 @@
       <button class="tab-btn" onclick="switchPage('market')">Market</button>
       <button class="tab-btn" onclick="switchPage('3dbook')">3D Book</button>
       <button class="tab-btn" onclick="switchPage('overview')">Portfolio</button>
+      <button class="tab-btn" onclick="switchPage('trades')">Trades</button>
+      <button class="tab-btn" onclick="switchPage('news')">News</button>
       <button class="tab-btn" onclick="switchPage('system')">System</button>
     </nav>
 
@@ -1464,6 +1512,9 @@
         <!-- Candlestick chart -->
         <div id="main-chart-container"></div>
 
+        <!-- RSI sub-chart -->
+        <div id="rsi-chart-container" style="height:80px;margin-top:2px;"></div>
+
         <!-- Sub-panels -->
         <div class="sub-grid">
 
@@ -1487,6 +1538,13 @@
               <div class="signal-box">
                 <div class="sig-badge sig-HOLD">HOLD</div>
               </div>
+            </div>
+            <div class="col-divider"></div>
+            <div class="sub-label">Manual Trade</div>
+            <div style="display:flex;gap:6px;padding:4px 0;">
+              <button onclick="manualTrade('BUY')"  class="trade-btn trade-buy">▲ BUY</button>
+              <button onclick="manualTrade('SELL')" class="trade-btn trade-sell">▼ SELL</button>
+              <button onclick="manualTrade('CLOSE')" class="trade-btn trade-close">✕ CLOSE</button>
             </div>
             <div class="col-divider"></div>
             <div class="sub-label">Position</div>
@@ -1529,18 +1587,73 @@
             <div id="book3d-mid" style="font-size:16px; font-weight:700; color:#e0f2fe; margin:2px 0;">—</div>
             <div id="book3d-spread" style="font-size:11px; color:rgba(255,255,255,0.5);">spread —</div>
             <div id="book3d-depth" style="font-size:11px; color:rgba(255,255,255,0.5); margin-top:2px;">depth --</div>
+            <div id="book3d-imbalance" style="font-size:11px; margin-top:2px; color:rgba(255,255,255,0.5);">imb —</div>
           </div>
         </div>
+        <!-- Reset view button -->
+        <button onclick="reset3DCamera()"
+          style="position:absolute; top:14px; left:50%; transform:translateX(-50%); pointer-events:all; z-index:11;
+                 background:rgba(10,10,26,0.85); backdrop-filter:blur(10px);
+                 border:1px solid rgba(100,200,255,0.2); color:#7dd3fc;
+                 font-family:var(--mono); font-size:10px; padding:5px 14px; border-radius:6px;
+                 cursor:pointer; letter-spacing:1px; text-transform:uppercase;">
+          ↺ Reset View
+        </button>
         <!-- Bottom HUD: Axis explanation -->
         <div style="position:absolute; bottom:0; left:0; right:0; padding:10px 18px; pointer-events:none; z-index:10;">
           <div style="background:rgba(10,10,26,0.85); backdrop-filter:blur(10px); border:1px solid rgba(100,200,255,0.1); padding:8px 14px; border-radius:8px; display:flex; gap:24px; justify-content:center; font-size:10px; color:rgba(255,255,255,0.5); letter-spacing:0.5px; text-transform:uppercase;">
-            <span>X-Axis: Price Levels (Bids left, Asks right)</span>
-            <span>Y-Axis: Volume (bar height = order size)</span>
-            <span>Z-Axis: Time (front = newest, back = oldest)</span>
+            <span>X: Price levels — <span style="color:#4ade80">■</span> Bids left · <span style="color:#f87171">■</span> Asks right</span>
+            <span>Y: Volume per level</span>
+            <span>Z: Time — newest front</span>
           </div>
         </div>
       </div>
     </div><!-- /page 3dbook -->
+
+    <!-- ============================================================ -->
+    <!-- Trades page                                                   -->
+    <!-- ============================================================ -->
+    <div class="page-section" data-page="trades">
+      <div class="panel" id="trades-analytics-bar" style="display:flex;gap:24px;flex-wrap:wrap;padding:12px 18px;">
+        <span id="ta-count" style="font-size:13px;color:#94a3b8;">— trades</span>
+        <span id="ta-winrate" style="font-size:13px;color:#94a3b8;">Win rate —</span>
+        <span id="ta-avgpnl" style="font-size:13px;color:#94a3b8;">Avg P&L —</span>
+        <span id="ta-gross" style="font-size:13px;color:#94a3b8;">Gross P&L —</span>
+        <span id="ta-sharpe" style="font-size:13px;color:#94a3b8;">Sharpe —</span>
+      </div>
+      <div class="panel" style="overflow-x:auto;">
+        <h2>Trade Journal</h2>
+        <table id="trade-journal-table" style="width:100%;border-collapse:collapse;font-size:12px;">
+          <thead>
+            <tr style="color:#64748b;text-align:left;border-bottom:1px solid #334155;">
+              <th style="padding:6px 8px;">Time</th>
+              <th style="padding:6px 8px;">Ticker</th>
+              <th style="padding:6px 8px;">Side</th>
+              <th style="padding:6px 8px;">Shares</th>
+              <th style="padding:6px 8px;">Entry</th>
+              <th style="padding:6px 8px;">Exit</th>
+              <th style="padding:6px 8px;">Hold</th>
+              <th style="padding:6px 8px;">P&L</th>
+              <th style="padding:6px 8px;">Reason</th>
+            </tr>
+          </thead>
+          <tbody id="trade-journal-body"></tbody>
+        </table>
+      </div>
+    </div><!-- /page trades -->
+
+    <!-- ============================================================ -->
+    <!-- News page                                                     -->
+    <!-- ============================================================ -->
+    <div class="page-section" data-page="news">
+      <div class="panel">
+        <h2 style="margin-bottom:12px;">Market News
+          <span style="font-size:12px;color:#64748b;font-weight:400;margin-left:12px;">updates every 5 min</span>
+        </h2>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px;" id="news-ticker-btns"></div>
+        <div id="news-articles"></div>
+      </div>
+    </div><!-- /page news -->
 
     <div class="page-section" data-page="system">
 
@@ -1559,6 +1672,8 @@
     </div><!-- /page system -->
 
   </main>
+
+  <div id="toast-container"></div>
 
   <script>
     // ============================================================
@@ -1580,6 +1695,7 @@
       if (!TD[t]) TD[t] = {
         ohlc: { current: null, history: [] },
         vwap: [], ema: [], markers: [],
+        bbUpper: [], bbMid: [], bbLower: [], rsi: [],
         lastSigDir: null, sentiment: 0.0,
         latestSnap: null, latestSig: null, latestPos: null, latestRisk: null,
       };
@@ -1589,8 +1705,12 @@
     // Lightweight Charts instances
     // ============================================================
     let mainChart = null, candleSeries = null, vwapLine = null, emaLine = null;
+    let bbUpperLine = null, bbMidLine = null, bbLowerLine = null;
+    let rsiChart = null, rsiSeries = null, rsiOB = null, rsiOS = null;
+    let rsiLastTime = 0;
     let pfChart = null, pfEquitySeries = null;
     let pfLastTime = 0;
+    let _equitySeeded = false;
 
     function getThemeColors() {
       const s = getComputedStyle(document.documentElement);
@@ -1641,6 +1761,15 @@
           timeScale: { borderColor: C.border },
         });
       }
+      if (rsiChart) {
+        rsiChart.applyOptions({
+          layout: { background: { color: C.bg }, textColor: C.text },
+          grid: { vertLines: { color: 'transparent' }, horzLines: { color: C.border } },
+          rightPriceScale: { borderColor: C.border },
+          timeScale: { borderColor: C.border },
+        });
+        if (rsiSeries) rsiSeries.applyOptions({ color: C.accent });
+      }
       if (pfChart) {
         pfChart.applyOptions({
           layout: { background: { color: C.panel }, textColor: C.text },
@@ -1683,9 +1812,61 @@
         title: 'EMA', priceLineVisible: false, lastValueVisible: true,
       });
 
+      bbUpperLine = mainChart.addLineSeries({
+        color: 'rgba(147,112,219,0.6)', lineWidth: 1,
+        lineStyle: LightweightCharts.LineStyle.Dashed,
+        title: 'BB↑', priceLineVisible: false, lastValueVisible: false,
+      });
+      bbMidLine = mainChart.addLineSeries({
+        color: 'rgba(147,112,219,0.35)', lineWidth: 1,
+        lineStyle: LightweightCharts.LineStyle.Dotted,
+        title: 'BB—', priceLineVisible: false, lastValueVisible: false,
+      });
+      bbLowerLine = mainChart.addLineSeries({
+        color: 'rgba(147,112,219,0.6)', lineWidth: 1,
+        lineStyle: LightweightCharts.LineStyle.Dashed,
+        title: 'BB↓', priceLineVisible: false, lastValueVisible: false,
+      });
+
       new ResizeObserver(() => {
         if (mainChart && el.clientWidth > 0)
           mainChart.applyOptions({ width: el.clientWidth });
+      }).observe(el);
+    }
+
+    function initRsiChart() {
+      const el = document.getElementById('rsi-chart-container');
+      if (!el) return;
+      rsiChart = LightweightCharts.createChart(el, {
+        width: el.clientWidth,
+        height: 80,
+        layout: { background: { color: C.bg }, textColor: C.text },
+        grid: { vertLines: { color: 'transparent' }, horzLines: { color: C.border } },
+        crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
+        rightPriceScale: { borderColor: C.border, scaleMargins: { top: 0.1, bottom: 0.1 } },
+        timeScale: { borderColor: C.border, timeVisible: true, secondsVisible: true, visible: false },
+        handleScroll: false, handleScale: false,
+      });
+      rsiSeries = rsiChart.addLineSeries({
+        color: C.accent, lineWidth: 1.5, title: 'RSI',
+        priceLineVisible: false, lastValueVisible: true,
+        autoscaleInfoProvider: () => ({ priceRange: { minValue: 0, maxValue: 100 } }),
+      });
+      // Overbought / oversold reference lines
+      rsiOB = rsiChart.addLineSeries({
+        color: 'rgba(248,113,113,0.4)', lineWidth: 1,
+        lineStyle: LightweightCharts.LineStyle.Dashed,
+        priceLineVisible: false, lastValueVisible: false,
+        autoscaleInfoProvider: () => ({ priceRange: { minValue: 0, maxValue: 100 } }),
+      });
+      rsiOS = rsiChart.addLineSeries({
+        color: 'rgba(74,222,128,0.4)', lineWidth: 1,
+        lineStyle: LightweightCharts.LineStyle.Dashed,
+        priceLineVisible: false, lastValueVisible: false,
+        autoscaleInfoProvider: () => ({ priceRange: { minValue: 0, maxValue: 100 } }),
+      });
+      new ResizeObserver(() => {
+        if (rsiChart && el.clientWidth > 0) rsiChart.applyOptions({ width: el.clientWidth });
       }).observe(el);
     }
 
@@ -1764,12 +1945,29 @@
       // Line overlays
       if (snap.vwap != null) pushOrUpdateLine(d.vwap, bTime, snap.vwap);
       if (snap.ema_price != null) pushOrUpdateLine(d.ema, bTime, snap.ema_price);
+      if (snap.bb_upper != null) pushOrUpdateLine(d.bbUpper, bTime, snap.bb_upper);
+      if (snap.bb_mid   != null) pushOrUpdateLine(d.bbMid,   bTime, snap.bb_mid);
+      if (snap.bb_lower != null) pushOrUpdateLine(d.bbLower, bTime, snap.bb_lower);
+      if (snap.rsi      != null) pushOrUpdateLine(d.rsi,     bTime, snap.rsi);
 
       // Push live to chart if this is the selected ticker
       if (ticker === selectedTicker && candleSeries) {
         candleSeries.update(d.ohlc.current);
         if (snap.vwap != null) vwapLine.update({ time: bTime, value: snap.vwap });
         if (snap.ema_price != null) emaLine.update({ time: bTime, value: snap.ema_price });
+        if (snap.bb_upper != null) bbUpperLine.update({ time: bTime, value: snap.bb_upper });
+        if (snap.bb_mid   != null) bbMidLine.update({   time: bTime, value: snap.bb_mid });
+        if (snap.bb_lower != null) bbLowerLine.update({ time: bTime, value: snap.bb_lower });
+        if (snap.rsi != null && rsiSeries) {
+          const rv = { time: bTime, value: snap.rsi };
+          if (bTime > rsiLastTime) {
+            rsiLastTime = bTime;
+            rsiSeries.update(rv);
+            // Keep OB/OS reference lines spanning current time
+            rsiOB.update({ time: bTime, value: 70 });
+            rsiOS.update({ time: bTime, value: 30 });
+          }
+        }
       }
     }
 
@@ -1814,6 +2012,10 @@
       candleSeries.setData(allBars);
       vwapLine.setData([...d.vwap]);
       emaLine.setData([...d.ema]);
+      if (bbUpperLine) bbUpperLine.setData([...d.bbUpper]);
+      if (bbMidLine)   bbMidLine.setData([...d.bbMid]);
+      if (bbLowerLine) bbLowerLine.setData([...d.bbLower]);
+      if (rsiSeries)   rsiSeries.setData([...d.rsi]);
       candleSeries.setMarkers([]); // Clear markers on switch
       mainChart.timeScale().fitContent();
 
@@ -1828,16 +2030,32 @@
       Object.keys(TD).forEach(t => {
         TD[t].ohlc = { current: null, history: [] };
         TD[t].vwap = []; TD[t].ema = [];
+        TD[t].bbUpper = []; TD[t].bbMid = []; TD[t].bbLower = []; TD[t].rsi = [];
         TD[t].lastSigDir = null; TD[t].markers = [];
       });
       if (candleSeries) { candleSeries.setData([]); candleSeries.setMarkers([]); }
       if (vwapLine) vwapLine.setData([]);
       if (emaLine) emaLine.setData([]);
+      if (bbUpperLine) bbUpperLine.setData([]);
+      if (bbMidLine) bbMidLine.setData([]);
+      if (bbLowerLine) bbLowerLine.setData([]);
+      if (rsiSeries) { rsiSeries.setData([]); rsiLastTime = 0; }
     }
 
     // ============================================================
     // Portfolio chart
     // ============================================================
+    function seedEquityHistory(history) {
+      if (_equitySeeded || !pfEquitySeries || !history || !history.length) return;
+      const pts = history.map(([ts, eq]) => ({ time: Math.floor(ts), value: eq }));
+      pts.sort((a, b) => a.time - b.time);
+      // Deduplicate by time
+      const seen = new Set();
+      const unique = pts.filter(p => { if (seen.has(p.time)) return false; seen.add(p.time); return true; });
+      try { pfEquitySeries.setData(unique); pfLastTime = unique[unique.length - 1].time; } catch (_) {}
+      _equitySeeded = true;
+    }
+
     function updatePfChart(pf) {
       if (!pfEquitySeries || !pf || pf.equity == null) return;
       const t = Math.floor(Date.now() / 1000);
@@ -1890,6 +2108,10 @@
       const fillLeft = clamped >= 0 ? 50 : (50 - fillPct);
       const fillColor = clamped > 0.1 ? C.green : clamped < -0.1 ? C.red : '#64748b';
 
+      const rsi = snap.rsi ?? 50;
+      const rsiColor = rsi >= 70 ? C.red : rsi <= 30 ? C.green : '#e2e8f0';
+      const bbU = snap.bb_upper, bbM = snap.bb_mid, bbL = snap.bb_lower;
+
       const rows = [
         ['Sentiment', `${fmt(TD[selectedTicker].sentiment, 2)}`],
         ['VWAP', `₹${fmt(snap.vwap, 2)}`],
@@ -1909,7 +2131,16 @@
       <div class="imbal-fill" style="left:${fillLeft}%;width:${fillPct}%;background:${fillColor};"></div>
       <div class="imbal-center"></div>
     </div>
-    ${rows.map(([l, v]) => `<div class="ind-row"><span class="ind-label">${l}</span><span class="ind-val">${v}</span></div>`).join('')}`;
+    ${rows.map(([l, v]) => `<div class="ind-row"><span class="ind-label">${l}</span><span class="ind-val">${v}</span></div>`).join('')}
+    <div class="ind-row" style="margin-top:6px;border-top:1px solid #334155;padding-top:6px;">
+      <span class="ind-label">RSI</span>
+      <span class="ind-val" style="color:${rsiColor};font-weight:600;">${fmt(rsi, 1)}</span>
+    </div>
+    ${bbU != null ? `
+    <div class="ind-row"><span class="ind-label">BB↑</span><span class="ind-val">₹${fmt(bbU,2)}</span></div>
+    <div class="ind-row"><span class="ind-label">BB—</span><span class="ind-val">₹${fmt(bbM,2)}</span></div>
+    <div class="ind-row"><span class="ind-label">BB↓</span><span class="ind-val">₹${fmt(bbL,2)}</span></div>
+    ` : ''}`;
     }
 
     function renderSignal(sig) {
@@ -2032,6 +2263,7 @@
             sel.disabled = false;
             selectedTicker = tickers[0];
             sel.value = selectedTicker;
+            initNewsTickerButtons(tickers);
           }
 
           tickers.forEach(t => {
@@ -2065,11 +2297,14 @@
             }
           });
 
+          seedEquityHistory(data.equity_history);
           renderPortfolio(data.portfolio);
           updatePfChart(data.portfolio);
           renderAgents(data.agent_ticks);
           renderLog(data.log || []);
           renderInvestments(data.investments || []);
+          renderTradeJournal(data.trade_log || [], data.analytics || {});
+          checkToasts(data.trade_log, data.risk);
           if (data.portfolio?.equity != null) {
             recordEquity(data.portfolio.equity);
             updateTargetPanel();
@@ -2077,6 +2312,187 @@
 
         } catch (e) { console.error('WS parse error', e); }
       };
+    }
+
+    // ============================================================
+    // Trade Journal
+    // ============================================================
+    function renderTradeJournal(trades, analytics) {
+      const tbody = $('trade-journal-body');
+      if (!tbody) return;
+      const rows = [...trades].reverse().slice(0, 200);
+      tbody.innerHTML = rows.map(tr => {
+        const pnl = tr.pnl ?? 0;
+        const cls = pnl > 0 ? C.green : pnl < 0 ? C.red : '#94a3b8';
+        const hold = tr.hold_seconds != null ? (tr.hold_seconds < 60 ? `${tr.hold_seconds}s` : `${(tr.hold_seconds/60).toFixed(1)}m`) : '—';
+        const exitTime = tr.exit_time ? new Date(tr.exit_time * 1000).toLocaleTimeString('en-US', { hour12: false }) : '—';
+        return `<tr style="border-bottom:1px solid #1e293b;">
+          <td style="padding:5px 8px;color:#64748b;">${exitTime}</td>
+          <td style="padding:5px 8px;font-weight:600;">${tr.ticker}</td>
+          <td style="padding:5px 8px;color:${tr.side==='LONG'?C.green:C.red};">${tr.side}</td>
+          <td style="padding:5px 8px;">${tr.shares}</td>
+          <td style="padding:5px 8px;">₹${fmt(tr.entry_price,2)}</td>
+          <td style="padding:5px 8px;">₹${fmt(tr.exit_price,2)}</td>
+          <td style="padding:5px 8px;color:#64748b;">${hold}</td>
+          <td style="padding:5px 8px;color:${cls};font-weight:600;">${pnl>=0?'+':''}₹${fmt(pnl,2)}</td>
+          <td style="padding:5px 8px;color:#64748b;font-size:11px;">${tr.reason||'—'}</td>
+        </tr>`;
+      }).join('');
+
+      // Analytics bar
+      const cnt = $('ta-count');
+      const wr  = $('ta-winrate');
+      const avg = $('ta-avgpnl');
+      const grs = $('ta-gross');
+      const sh  = $('ta-sharpe');
+      if (cnt) cnt.textContent = `${analytics.total_trades ?? trades.length} trades`;
+      if (wr && analytics.win_rate_pct != null) wr.textContent = `Win rate ${fmt(analytics.win_rate_pct, 1)}%`;
+      if (avg && analytics.avg_pnl != null) {
+        const v = analytics.avg_pnl;
+        avg.textContent = `Avg P&L ₹${fmt(v,2)}`;
+        avg.style.color = v >= 0 ? C.green : C.red;
+      }
+      if (grs && analytics.gross_pnl != null) {
+        const v = analytics.gross_pnl;
+        grs.textContent = `Gross ₹${fmt(v,2)}`;
+        grs.style.color = v >= 0 ? C.green : C.red;
+      }
+      if (sh && analytics.sharpe_ratio != null) sh.textContent = `Sharpe ${fmt(analytics.sharpe_ratio,2)}`;
+    }
+
+    // ============================================================
+    // News tab
+    // ============================================================
+    let _newsTicker = null;
+    let _newsCache = {};
+    let _newsLastFetch = 0;
+
+    function renderNewsPage(ticker) {
+      _newsTicker = ticker;
+      const el = $('news-articles');
+      if (!el) return;
+      const arts = _newsCache[ticker] || [];
+      if (!arts.length) {
+        el.innerHTML = `<div style="color:#64748b;padding:16px;">No headlines yet for ${ticker}. Fetching every 5 minutes.</div>`;
+        return;
+      }
+      el.innerHTML = arts.map(a => {
+        const sent = a.sentiment ?? 0;
+        const sentCol = sent > 0.05 ? C.green : sent < -0.05 ? C.red : '#64748b';
+        const sentLabel = sent > 0.05 ? '▲ Positive' : sent < -0.05 ? '▼ Negative' : '— Neutral';
+        const age = a.fetched_at ? _relTime(a.fetched_at) : '';
+        return `<div style="padding:12px 0;border-bottom:1px solid #1e293b;">
+          <a href="${a.link}" target="_blank" rel="noopener" style="color:#e2e8f0;text-decoration:none;font-size:14px;font-weight:500;line-height:1.4;">${a.title}</a>
+          <div style="margin-top:4px;font-size:12px;color:#64748b;display:flex;gap:12px;align-items:center;">
+            <span>${a.source || ''}</span>
+            <span>${age}</span>
+            <span style="color:${sentCol};">${sentLabel}</span>
+          </div>
+        </div>`;
+      }).join('');
+    }
+
+    function _relTime(ts) {
+      const diff = Math.floor(Date.now()/1000 - ts);
+      if (diff < 60) return `${diff}s ago`;
+      if (diff < 3600) return `${Math.floor(diff/60)}m ago`;
+      return `${Math.floor(diff/3600)}h ago`;
+    }
+
+    async function fetchNews(ticker) {
+      const now = Date.now()/1000;
+      if (now - _newsLastFetch < 290) { renderNewsPage(ticker); return; }
+      try {
+        const resp = await fetch(`/api/news/${ticker}`);
+        const json = await resp.json();
+        if (json.articles) _newsCache[ticker] = json.articles;
+        _newsLastFetch = now;
+      } catch (_) {}
+      renderNewsPage(ticker);
+    }
+
+    function initNewsTickerButtons(tickers) {
+      const wrap = $('news-ticker-btns');
+      if (!wrap || wrap.childElementCount > 0) return;
+      tickers.forEach((t, i) => {
+        const btn = document.createElement('button');
+        btn.textContent = t;
+        btn.className = 'tab-btn' + (i === 0 ? ' active' : '');
+        btn.style.cssText = 'padding:4px 12px;font-size:12px;';
+        btn.onclick = () => {
+          wrap.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+          btn.classList.add('active');
+          fetchNews(t);
+        };
+        wrap.appendChild(btn);
+      });
+      if (tickers.length) fetchNews(tickers[0]);
+    }
+
+    setInterval(() => {
+      if (_newsTicker) fetchNews(_newsTicker);
+    }, 300_000);
+
+    // ============================================================
+    // Toast notifications
+    // ============================================================
+    let _lastTradeCount = 0;
+    let _lastRiskHalts = {};
+
+    function showToast(msg, type = '', duration = 4000) {
+      const tc = $('toast-container');
+      if (!tc) return;
+      const el = document.createElement('div');
+      el.className = `toast ${type}`;
+      el.textContent = msg;
+      tc.appendChild(el);
+      setTimeout(() => el.remove(), duration);
+    }
+
+    function checkToasts(tradeLog, risk) {
+      // New trade closed
+      if (tradeLog && tradeLog.length > _lastTradeCount) {
+        const newTrades = tradeLog.slice(_lastTradeCount);
+        newTrades.forEach(tr => {
+          const pnl = tr.pnl ?? 0;
+          const sign = pnl >= 0 ? '+' : '';
+          showToast(`${tr.ticker} ${tr.side} closed  ${sign}₹${pnl.toFixed(2)}  [${tr.reason || ''}]`, 'trade-close-t');
+        });
+        _lastTradeCount = tradeLog.length;
+      }
+      // Risk halts
+      if (risk) {
+        Object.entries(risk).forEach(([t, rs]) => {
+          const wasHalted = _lastRiskHalts[t];
+          if (rs.halted && !wasHalted) showToast(`⚠ RISK HALT ${t}: ${rs.halt_reason}`, 'risk-halt', 6000);
+          _lastRiskHalts[t] = rs.halted;
+        });
+      }
+    }
+
+    // ============================================================
+    // Manual trade
+    // ============================================================
+    async function manualTrade(action) {
+      if (!selectedTicker) return;
+      try {
+        const resp = await fetch('/api/trade', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ticker: selectedTicker, action }),
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          showToast(`✕ ${data.error || 'Trade failed'}`, 'risk-halt');
+        } else if (action === 'CLOSE') {
+          const sign = (data.pnl ?? 0) >= 0 ? '+' : '';
+          showToast(`${selectedTicker} closed manually  ${sign}₹${(data.pnl ?? 0).toFixed(2)}`, 'manual-t');
+        } else {
+          showToast(`${selectedTicker} ${action} opened @ ₹${(data.price ?? 0).toFixed(2)}`, 'trade-open');
+        }
+      } catch (e) {
+        showToast('Network error — trade not placed', 'risk-halt');
+      }
     }
 
     // ============================================================
@@ -2482,6 +2898,23 @@
       return `<div class="brandmark" style="background:${bg}">${ticker[0]}</div>`;
     }
 
+    function makeSvgSparkline(ticker, color) {
+      const d = TD[ticker];
+      if (!d) return '';
+      const pts = [...d.ohlc.history.map(b => b.close)];
+      if (d.ohlc.current) pts.push(d.ohlc.current.close);
+      if (pts.length < 2) return '';
+      const w = 80, h = 32, pad = 2;
+      const mn = Math.min(...pts), mx = Math.max(...pts);
+      const range = mx - mn || 1;
+      const xs = pts.map((_, i) => pad + (i / (pts.length - 1)) * (w - pad * 2));
+      const ys = pts.map(v => h - pad - ((v - mn) / range) * (h - pad * 2));
+      const path = xs.map((x, i) => `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${ys[i].toFixed(1)}`).join(' ');
+      return `<svg width="${w}" height="${h}" style="display:block;margin-top:6px;" viewBox="0 0 ${w} ${h}">
+        <path d="${path}" fill="none" stroke="${color}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.8"/>
+      </svg>`;
+    }
+
     function renderHome(data) {
       if (!data) return;
       
@@ -2501,6 +2934,7 @@
             ${getBrandmark(s.ticker)}
             <span class="pos price-badge">+${fmt(s.change, 2)}%</span>
           </div>
+          ${makeSvgSparkline(s.ticker, 'var(--green)')}
           <div style="margin-top:auto;">
             <div class="t" style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${s.ticker}</div>
             <div class="p">₹${fmt(s.price, 2)}</div>
@@ -2517,6 +2951,7 @@
             ${getBrandmark(s.ticker)}
             <span class="${pctCls(s.change)} price-badge">${s.change >= 0 ? '+' : ''}${fmt(s.change, 2)}%</span>
           </div>
+          ${makeSvgSparkline(s.ticker, s.change >= 0 ? 'var(--green)' : 'var(--red)')}
           <div style="margin-top:auto;">
             <div class="t" style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${s.ticker}</div>
             <div class="p">₹${fmt(s.price, 2)}</div>
@@ -2537,12 +2972,15 @@
 
       if (page === 'home') fetchOverview();
       if (page === 'profile') fetchProfile();
+      if (page === 'news' && _newsTicker) fetchNews(_newsTicker);
 
       // Charts need resize after becoming visible
       if (page === 'market' && mainChart) {
         requestAnimationFrame(() => {
           const el = document.getElementById('main-chart-container');
           if (el) mainChart.applyOptions({ width: el.clientWidth });
+          const re = document.getElementById('rsi-chart-container');
+          if (re && rsiChart) rsiChart.applyOptions({ width: re.clientWidth });
           if (selectedTicker) switchTicker(selectedTicker);
         });
       }
@@ -2565,234 +3003,215 @@
     }
 
     // ============================================================
-    // 3D Order Book Visualization — Cyberpunk Edition
+    // 3D Order Book — Per-Level Instanced Bar Chart
     // ============================================================
-    let scene, camera, renderer, orbitControls, gridFloor;
-    let bidAreaMesh, askAreaMesh, bidTopLine, askTopLine;
-    const BOOK_HISTORY_LEN = 200; // Increased resolution for smoother flow
-    const MAX_LEVELS = 2; // 1 bid sum + 1 ask sum
-    const BAR_GAP = 1.4;
-    const TIME_GAP = 0.3; // Tighter gap so 200 points = 60 units deep
+    let scene, camera, renderer, orbitControls;
+    let bidBarMesh, askBarMesh, imbalanceSphere;
+    const BOOK_HISTORY_LEN = 60;   // time slices shown
+    const MAX_LEVELS       = 5;    // bid/ask price levels per slice
+    const LEVEL_GAP        = 1.8;  // X spacing between levels
+    const TIME_GAP         = 0.85; // Z spacing between time slices
+    const BAR_MAX_H        = 16;   // max bar height (units)
     let autoRotate = true;
+    let _animT = 0;
+
+    // Reusable helpers — allocated once to avoid GC pressure
+    const _dummy    = new THREE.Object3D();
+    const _col      = new THREE.Color();
+    const _bidBright = new THREE.Color(0x22c55e);
+    const _bidDim    = new THREE.Color(0x061a0d);
+    const _askBright = new THREE.Color(0xef4444);
+    const _askDim    = new THREE.Color(0x1a0606);
+
+    function makeTextSprite(text, opts = {}) {
+      const canvas  = document.createElement('canvas');
+      const ctx     = canvas.getContext('2d');
+      const fontSize = opts.fontSize || 28;
+      ctx.font = `bold ${fontSize}px 'JetBrains Mono', monospace`;
+      const metrics = ctx.measureText(text);
+      canvas.width  = metrics.width + 20;
+      canvas.height = fontSize + 16;
+      ctx.font      = `bold ${fontSize}px 'JetBrains Mono', monospace`;
+      ctx.fillStyle = opts.color || 'rgba(125,211,252,0.85)';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(text, canvas.width / 2, canvas.height / 2);
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.minFilter = THREE.LinearFilter;
+      const mat    = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
+      const sprite = new THREE.Sprite(mat);
+      const aspect = canvas.width / canvas.height;
+      const scale  = opts.scale || 3;
+      sprite.scale.set(scale * aspect, scale, 1);
+      return sprite;
+    }
+
+    function reset3DCamera() {
+      if (!camera || !orbitControls) return;
+      camera.position.set(18, 14, 22);
+      orbitControls.target.set(0, 3, -24);
+      orbitControls.autoRotate = true;
+      autoRotate = true;
+      orbitControls.update();
+    }
 
     function init3DBook() {
       const container = document.getElementById('three-container');
       if (!container) return;
 
-      const width = container.clientWidth || window.innerWidth || 800;
+      const width  = container.clientWidth  || 900;
       const height = container.clientHeight || 600;
 
-      // Scene — Pure black for premium feel
+      // Scene
       scene = new THREE.Scene();
       scene.background = new THREE.Color(0x000000);
-      scene.fog = new THREE.FogExp2(0x000000, 0.008);
+      scene.fog = new THREE.FogExp2(0x000000, 0.006);
 
       // Camera
       camera = new THREE.PerspectiveCamera(50, width / height, 0.1, 500);
-      camera.position.set(14, 12, 18); // Zoomed in closer and lower
-      camera.lookAt(0, 2, 0);
+      camera.position.set(18, 14, 22);
+      camera.lookAt(0, 3, -24);
 
       // Renderer
-      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+      renderer = new THREE.WebGLRenderer({ antialias: true });
       renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
       renderer.setSize(width, height);
       renderer.shadowMap.enabled = true;
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-      renderer.outputEncoding = THREE.sRGBEncoding;
       container.appendChild(renderer.domElement);
 
-      // Orbit Controls — interactive rotation, zoom, pan
+      // Orbit Controls
       orbitControls = new THREE.OrbitControls(camera, renderer.domElement);
-      orbitControls.enableDamping = true;
-      orbitControls.dampingFactor = 0.08;
-      orbitControls.enablePan = true;
-      orbitControls.minDistance = 5;
-      orbitControls.maxDistance = 100;
-      orbitControls.maxPolarAngle = Math.PI / 2.1;
-      orbitControls.target.set(0, 2, -25); // Centered on the data flow
-      orbitControls.autoRotate = true;
-      orbitControls.autoRotateSpeed = 0.15;
-
-      // Stop auto-rotate on user interaction
+      orbitControls.enableDamping  = true;
+      orbitControls.dampingFactor  = 0.08;
+      orbitControls.enablePan      = true;
+      orbitControls.minDistance    = 5;
+      orbitControls.maxDistance    = 120;
+      orbitControls.maxPolarAngle  = Math.PI / 2.05;
+      orbitControls.target.set(0, 3, -24);
+      orbitControls.autoRotate     = true;
+      orbitControls.autoRotateSpeed = 0.18;
       renderer.domElement.addEventListener('pointerdown', () => {
         orbitControls.autoRotate = false;
         autoRotate = false;
       });
 
-      // Lighting — dramatic multi-source
-      const ambientLight = new THREE.AmbientLight(0x111111, 0.6);
-      scene.add(ambientLight);
+      // Lighting
+      scene.add(new THREE.AmbientLight(0x1a1a2e, 1.2));
 
-      const keyLight = new THREE.DirectionalLight(0xf8fafc, 0.6);
-      keyLight.position.set(15, 30, 20);
-      keyLight.castShadow = true;
-      keyLight.shadow.mapSize.width = 1024;
-      keyLight.shadow.mapSize.height = 1024;
-      scene.add(keyLight);
+      const key = new THREE.DirectionalLight(0xffffff, 0.7);
+      key.position.set(20, 35, 20);
+      key.castShadow = true;
+      scene.add(key);
 
-      const fillLight = new THREE.DirectionalLight(0x94a3b8, 0.4);
-      fillLight.position.set(-10, 15, -10);
-      scene.add(fillLight);
+      const fill = new THREE.DirectionalLight(0x94a3b8, 0.3);
+      fill.position.set(-15, 20, -15);
+      scene.add(fill);
 
-      // Neon point lights for glow
-      const bidGlow = new THREE.PointLight(0x22c55e, 0.8, 50);
-      bidGlow.position.set(-5, 10, 0);
+      // Coloured point lights above bid/ask sides
+      const bidGlow = new THREE.PointLight(0x22c55e, 2.0, 80);
+      bidGlow.position.set(-10, 18, -10);
       scene.add(bidGlow);
 
-      const askGlow = new THREE.PointLight(0xef4444, 0.8, 50);
-      askGlow.position.set(5, 10, 0);
+      const askGlow = new THREE.PointLight(0xef4444, 2.0, 80);
+      askGlow.position.set(10, 18, -10);
       scene.add(askGlow);
 
-      // Ground grid - Narrower and longer to fit the data flow
-      const gridHelper = new THREE.GridHelper(70, 35, 0x1e293b, 0x0f172a);
-      gridHelper.scale.x = 0.45; // Shrink width (30 units wide)
-      gridHelper.position.set(0, -0.01, -30); // Centered over history
+      // Ground grid  (24 units wide × 60 units deep)
+      const sceneDepth = BOOK_HISTORY_LEN * TIME_GAP;
+      const sceneWidth = MAX_LEVELS * LEVEL_GAP * 2 + 4;
+      const gridHelper = new THREE.GridHelper(Math.max(sceneWidth, sceneDepth), 30, 0x1e293b, 0x0f172a);
+      gridHelper.position.set(0, -0.01, -sceneDepth / 2);
       scene.add(gridHelper);
- 
-      // Reflective ground plane - Matches the tighter grid
-      const groundGeo = new THREE.PlaneGeometry(31, 71);
-      const groundMat = new THREE.MeshPhongMaterial({
-        color: 0x000000, specular: 0x111111, shininess: 20,
-        transparent: true, opacity: 0.9
-      });
-      gridFloor = new THREE.Mesh(groundGeo, groundMat);
-      gridFloor.rotation.x = -Math.PI / 2;
-      gridFloor.position.set(0, -0.02, -30);
-      gridFloor.receiveShadow = true;
-      scene.add(gridFloor);
 
-      // Center axis glow line (mid-price marker)
-      const axisGeo = new THREE.BoxGeometry(0.05, 0.05, BOOK_HISTORY_LEN * TIME_GAP + 10);
-      const axisMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.2 });
-      const axisLine = new THREE.Mesh(axisGeo, axisMat);
-      axisLine.position.set(0, 0.03, -(BOOK_HISTORY_LEN * TIME_GAP) / 2);
-      scene.add(axisLine);
+      const groundGeo = new THREE.PlaneGeometry(sceneWidth + 4, sceneDepth + 4);
+      const groundMat = new THREE.MeshPhongMaterial({ color: 0x000000, specular: 0x111111, shininess: 10, transparent: true, opacity: 0.95 });
+      const ground = new THREE.Mesh(groundGeo, groundMat);
+      ground.rotation.x = -Math.PI / 2;
+      ground.position.set(0, -0.02, -sceneDepth / 2);
+      ground.receiveShadow = true;
+      scene.add(ground);
 
-      // ---- Axis Lines ----
-      const xAxisMat = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5 });
-      const yAxisMat = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5 });
-      const zAxisMat = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5 });
+      // Axis lines
+      const axisMat = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.35 });
+      const xw = MAX_LEVELS * LEVEL_GAP + 1;
+      scene.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(-xw, 0.05, 1), new THREE.Vector3(xw, 0.05, 1)]), axisMat));
+      scene.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(-xw, 0.05, 1), new THREE.Vector3(-xw, BAR_MAX_H + 2, 1)]), axisMat));
+      scene.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(-xw, 0.05, 1), new THREE.Vector3(-xw, 0.05, -sceneDepth)]), axisMat));
 
-      // X Axis (Price Levels) - runs left to right
-      const xAxisGeo = new THREE.BufferGeometry().setFromPoints([
-        new THREE.Vector3(-12, 0.05, 2),
-        new THREE.Vector3(12, 0.05, 2)
-      ]);
-      const xAxisLine = new THREE.Line(xAxisGeo, xAxisMat);
-      scene.add(xAxisLine);
-
-      // Y Axis (Volume) - runs up
-      const yAxisGeo = new THREE.BufferGeometry().setFromPoints([
-        new THREE.Vector3(-12, 0.05, 2),
-        new THREE.Vector3(-12, 18, 2)
-      ]);
-      const yAxisLine = new THREE.Line(yAxisGeo, yAxisMat);
-      scene.add(yAxisLine);
-
-      // Z Axis (Time) - runs back
-      const zAxisGeo = new THREE.BufferGeometry().setFromPoints([
-        new THREE.Vector3(-12, 0.05, 2),
-        new THREE.Vector3(-12, 0.05, -60)
-      ]);
-      const zAxisLine = new THREE.Line(zAxisGeo, zAxisMat);
-      scene.add(zAxisLine);
-
-      // ---- Axis labels (Canvas-based text sprites) ----
-      function makeTextSprite(text, opts = {}) {
-        const canvas = document.createElement('canvas');
-        const ctx = canvas.getContext('2d');
-        const fontSize = opts.fontSize || 28;
-        ctx.font = `bold ${fontSize}px 'JetBrains Mono', monospace`;
-        const metrics = ctx.measureText(text);
-        canvas.width = metrics.width + 20;
-        canvas.height = fontSize + 16;
-        ctx.font = `bold ${fontSize}px 'JetBrains Mono', monospace`;
-        ctx.fillStyle = opts.color || 'rgba(125, 211, 252, 0.85)';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(text, canvas.width / 2, canvas.height / 2);
-
-        const tex = new THREE.CanvasTexture(canvas);
-        tex.minFilter = THREE.LinearFilter;
-        const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
-        const sprite = new THREE.Sprite(mat);
-        const aspect = canvas.width / canvas.height;
-        const scale = opts.scale || 3;
-        sprite.scale.set(scale * aspect, scale, 1);
-        return sprite;
-      }
-
-      // Bid side label
-      const bidLabel = makeTextSprite('BIDS', { color: 'rgba(74, 222, 128, 0.9)', scale: 2.5 });
-      bidLabel.position.set(-6, 0.5, 4); // Moved further left and forward
+      // Axis labels
+      const bidLabel = makeTextSprite('BIDS', { color: 'rgba(74,222,128,0.9)', scale: 2.5 });
+      bidLabel.position.set(-6, 0.5, 3);
       scene.add(bidLabel);
 
-      // Ask side label
-      const askLabel = makeTextSprite('ASKS', { color: 'rgba(248, 113, 113, 0.9)', scale: 2.5 });
-      askLabel.position.set(6, 0.5, 4); // Moved further right and forward
+      const askLabel = makeTextSprite('ASKS', { color: 'rgba(248,113,113,0.9)', scale: 2.5 });
+      askLabel.position.set(6, 0.5, 3);
       scene.add(askLabel);
 
-      // Volume axis label (vertical)
-      const volLabel = makeTextSprite('VOLUME', { color: 'rgba(125, 211, 252, 0.7)', scale: 2 });
-      volLabel.position.set(-13, 10, 2); // Positioned next to Y axis line
+      const volLabel = makeTextSprite('VOLUME ↑', { color: 'rgba(125,211,252,0.65)', scale: 1.8 });
+      volLabel.position.set(-xw - 1, 10, 1);
       scene.add(volLabel);
 
-      // Time axis label
-      const timeLabel = makeTextSprite('TIME', { color: 'rgba(125, 211, 252, 0.7)', scale: 2 });
-      timeLabel.position.set(-13, 0.5, -30); // Positioned next to Z axis line
+      const timeLabel = makeTextSprite('← TIME', { color: 'rgba(125,211,252,0.65)', scale: 1.8 });
+      timeLabel.position.set(-xw - 1, 0.5, -sceneDepth / 2);
       scene.add(timeLabel);
 
-      // Price levels label
-      const priceLabel = makeTextSprite('PRICE LEVELS', { color: 'rgba(125, 211, 252, 0.7)', scale: 1.8 });
-      priceLabel.position.set(0, 0.5, 6); // Moved further forward
-      scene.add(priceLabel);
-
-      // Mid-price marker label
-      const midLabel = makeTextSprite('MID PRICE', { color: 'rgba(125, 211, 252, 0.5)', scale: 1.5 });
-      midLabel.position.set(0, 2, 2); // Moved up and forward
-      scene.add(midLabel);
-
-      // Area Charts for Order Book (Groww-style mountain plots)
-      const maxPts = BOOK_HISTORY_LEN;
-      const areaIndices = [];
-      for (let i = 0; i < maxPts - 1; i++) {
-        const base = i * 2;
-        // Two triangles per segment
-        areaIndices.push(base, base + 1, base + 2); 
-        areaIndices.push(base + 1, base + 3, base + 2);
+      // Level-number sprites along X axis (L1..L5 on each side)
+      for (let lvl = 0; lvl < MAX_LEVELS; lvl++) {
+        const xPos = (lvl + 0.5) * LEVEL_GAP;
+        const lbl  = makeTextSprite(`L${lvl + 1}`, { color: 'rgba(255,255,255,0.3)', scale: 1.2, fontSize: 20 });
+        lbl.position.set(-xPos, -0.5, 1);
+        scene.add(lbl);
+        const lbl2 = makeTextSprite(`L${lvl + 1}`, { color: 'rgba(255,255,255,0.3)', scale: 1.2, fontSize: 20 });
+        lbl2.position.set(xPos, -0.5, 1);
+        scene.add(lbl2);
       }
 
-      // Bids Area
-      const bidGeo = new THREE.BufferGeometry();
-      bidGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(maxPts * 2 * 3), 3));
-      bidGeo.setIndex(areaIndices);
-      const bidMat = new THREE.MeshBasicMaterial({ color: 0x22c55e, transparent: true, opacity: 0.3, side: THREE.DoubleSide });
-      bidAreaMesh = new THREE.Mesh(bidGeo, bidMat);
-      scene.add(bidAreaMesh);
+      // ---- Instanced bar meshes ----
+      // BoxGeometry(1.2, 1, 0.7): width and depth baked in; Y-scale per instance = bar height
+      const barGeo  = new THREE.BoxGeometry(1.2, 1, 0.7);
+      const totalInstances = BOOK_HISTORY_LEN * MAX_LEVELS;
 
-      // Asks Area
-      const askGeo = new THREE.BufferGeometry();
-      askGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(maxPts * 2 * 3), 3));
-      askGeo.setIndex(areaIndices);
-      const askMat = new THREE.MeshBasicMaterial({ color: 0xef4444, transparent: true, opacity: 0.3, side: THREE.DoubleSide });
-      askAreaMesh = new THREE.Mesh(askGeo, askMat);
-      scene.add(askAreaMesh);
+      const bidMat = new THREE.MeshPhongMaterial({ color: 0xffffff, specular: 0x224422, shininess: 60 });
+      bidBarMesh   = new THREE.InstancedMesh(barGeo, bidMat, totalInstances);
+      bidBarMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      bidBarMesh.castShadow    = true;
+      bidBarMesh.receiveShadow = true;
+      scene.add(bidBarMesh);
 
-      // Top Lines
-      const bidLineGeo = new THREE.BufferGeometry();
-      bidLineGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(maxPts * 3), 3));
-      const bidLineMat = new THREE.LineBasicMaterial({ color: 0x86efac, linewidth: 2 });
-      bidTopLine = new THREE.Line(bidLineGeo, bidLineMat);
-      scene.add(bidTopLine);
+      const askMat = new THREE.MeshPhongMaterial({ color: 0xffffff, specular: 0x442222, shininess: 60 });
+      askBarMesh   = new THREE.InstancedMesh(barGeo, askMat, totalInstances);
+      askBarMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      askBarMesh.castShadow    = true;
+      askBarMesh.receiveShadow = true;
+      scene.add(askBarMesh);
 
-      const askLineGeo = new THREE.BufferGeometry();
-      askLineGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(maxPts * 3), 3));
-      const askLineMat = new THREE.LineBasicMaterial({ color: 0xfca5a5, linewidth: 2 });
-      askTopLine = new THREE.Line(askLineGeo, askLineMat);
-      scene.add(askTopLine);
+      // Initialise all instances to zero-height at origin (prevents NaN artifacts)
+      _dummy.position.set(0, 0, 0);
+      _dummy.scale.set(1, 0.001, 1);
+      _dummy.updateMatrix();
+      for (let i = 0; i < totalInstances; i++) {
+        bidBarMesh.setMatrixAt(i, _dummy.matrix);
+        askBarMesh.setMatrixAt(i, _dummy.matrix);
+      }
+      bidBarMesh.instanceMatrix.needsUpdate = true;
+      askBarMesh.instanceMatrix.needsUpdate = true;
 
-      // Resize
-      const resizeObs = new ResizeObserver(() => {
+      // ---- Imbalance sphere (floats above newest slice) ----
+      const imbGeo = new THREE.SphereGeometry(0.9, 24, 24);
+      const imbMat = new THREE.MeshBasicMaterial({ color: 0x22c55e, transparent: true, opacity: 0.85 });
+      imbalanceSphere = new THREE.Mesh(imbGeo, imbMat);
+      imbalanceSphere.position.set(0, BAR_MAX_H + 2, 0);
+      scene.add(imbalanceSphere);
+
+      // Glow ring around imbalance sphere
+      const ringGeo = new THREE.RingGeometry(1.1, 1.6, 32);
+      const ringMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.15, side: THREE.DoubleSide });
+      const ring = new THREE.Mesh(ringGeo, ringMat);
+      imbalanceSphere.add(ring);
+
+      // Resize observer
+      new ResizeObserver(() => {
         const w = container.clientWidth;
         const h = container.clientHeight;
         if (w > 0 && h > 0) {
@@ -2800,8 +3219,7 @@
           camera.updateProjectionMatrix();
           renderer.setSize(w, h);
         }
-      });
-      resizeObs.observe(container);
+      }).observe(container);
 
       animate3D();
     }
@@ -2809,101 +3227,111 @@
     function animate3D() {
       requestAnimationFrame(animate3D);
       if (!renderer || !scene || !camera) return;
+      _animT += 0.016;
+      // Pulse the imbalance sphere
+      if (imbalanceSphere) {
+        const pulse = 1.0 + 0.14 * Math.sin(_animT * 2.8);
+        imbalanceSphere.scale.setScalar(pulse);
+      }
       if (orbitControls) orbitControls.update();
       renderer.render(scene, camera);
     }
 
-    // Historical snapshot queue
-    const bookHistory = [];
+    // Per-ticker historical snapshot queues
+    const bookHistoryMap = {};
 
     function update3DBook(snap) {
-      if (!snap || !bidAreaMesh) return;
+      if (!snap || !bidBarMesh) return;
 
-      // Throttle to ~20 fps for smooth, dynamic stock chart movement
+      // Throttle to ~20 fps
       const now = Date.now();
       if (update3DBook._last && (now - update3DBook._last < 50)) return;
       update3DBook._last = now;
 
+      const ticker = snap.ticker;
+      if (!bookHistoryMap[ticker]) bookHistoryMap[ticker] = [];
+      const bookHistory = bookHistoryMap[ticker];
+
       bookHistory.push(snap);
       if (bookHistory.length > BOOK_HISTORY_LEN) bookHistory.shift();
 
-      // Update HUD stats
+      // ---- HUD ----
       const mid3d = document.getElementById('book3d-mid');
       const spr3d = document.getElementById('book3d-spread');
       const dep3d = document.getElementById('book3d-depth');
-      if (mid3d && snap.mid_price != null) mid3d.textContent = '₹' + Number(snap.mid_price).toFixed(4);
-      if (spr3d && snap.spread != null) spr3d.textContent = 'spread ₹' + Number(snap.spread).toFixed(4);
-      if (dep3d) {
-        const bv = snap.total_bid_volume || 0;
-        const av = snap.total_ask_volume || 0;
-        dep3d.textContent = 'bid ' + bv.toLocaleString() + ' / ask ' + av.toLocaleString();
+      const imb3d = document.getElementById('book3d-imbalance');
+      if (mid3d && snap.mid_price != null) mid3d.textContent = '₹' + Number(snap.mid_price).toFixed(2);
+      if (spr3d && snap.spread  != null) spr3d.textContent = 'spread ₹' + Number(snap.spread).toFixed(3);
+      const bvTot = snap.total_bid_volume || 0;
+      const avTot = snap.total_ask_volume || 0;
+      if (dep3d) dep3d.textContent = 'bid ' + bvTot.toLocaleString() + ' / ask ' + avTot.toLocaleString();
+      const imbalance = (bvTot - avTot) / Math.max(1, bvTot + avTot); // -1..+1
+      if (imb3d) {
+        const sign = imbalance >= 0 ? '+' : '';
+        imb3d.textContent = `imb ${sign}${(imbalance * 100).toFixed(1)}%`;
+        imb3d.style.color = imbalance >= 0 ? '#4ade80' : '#f87171';
       }
 
-      // Find max volume for normalization
+      // Update imbalance sphere colour
+      if (imbalanceSphere) {
+        imbalanceSphere.material.color.setHex(imbalance >= 0 ? 0x22c55e : 0xef4444);
+        imbalanceSphere.material.opacity = 0.6 + Math.abs(imbalance) * 0.35;
+      }
+
+      // ---- Find per-level max volume for normalisation ----
       let maxVol = 1;
       bookHistory.forEach(s => {
-        const bv = s.total_bid_volume || 0;
-        const av = s.total_ask_volume || 0;
-        if (bv > maxVol) maxVol = bv;
-        if (av > maxVol) maxVol = av;
+        (s.bids || []).forEach(([, v]) => { if (v > maxVol) maxVol = v; });
+        (s.asks || []).forEach(([, v]) => { if (v > maxVol) maxVol = v; });
       });
 
-      const bidPosArray = bidAreaMesh.geometry.attributes.position.array;
-      const askPosArray = askAreaMesh.geometry.attributes.position.array;
-      const bidLineArray = bidTopLine.geometry.attributes.position.array;
-      const askLineArray = askTopLine.geometry.attributes.position.array;
+      // ---- Update instanced bar matrices and colours ----
+      const n = bookHistory.length;
+      for (let t = 0; t < BOOK_HISTORY_LEN; t++) {
+        const histIdx = n - 1 - t;
+        const s       = histIdx >= 0 ? bookHistory[histIdx] : null;
+        const z       = -t * TIME_GAP;
+        // alpha=0 for newest (bright) → alpha=1 for oldest (dim)
+        const alpha   = BOOK_HISTORY_LEN > 1 ? t / (BOOK_HISTORY_LEN - 1) : 0;
 
-      for (let i = 0; i < BOOK_HISTORY_LEN; i++) {
-        // i=0 is newest point (front), i=59 is oldest point (back)
-        const histIdx = bookHistory.length - 1 - i;
-        const s = histIdx >= 0 ? bookHistory[histIdx] : null;
-        
-        const bv = s ? (s.total_bid_volume || 0) : 0;
-        const av = s ? (s.total_ask_volume || 0) : 0;
-        
-        const normB = maxVol > 0 ? bv / maxVol : 0;
-        const normA = maxVol > 0 ? av / maxVol : 0;
+        for (let lvl = 0; lvl < MAX_LEVELS; lvl++) {
+          const bidEntry = s && s.bids && s.bids[lvl] ? s.bids[lvl] : null;
+          const askEntry = s && s.asks && s.asks[lvl] ? s.asks[lvl] : null;
 
-        const hB = s ? Math.max(0.15, normB * 18) : 0;
-        const hA = s ? Math.max(0.15, normA * 18) : 0;
-        const z = -i * TIME_GAP;
+          const bv = bidEntry ? bidEntry[1] : 0;
+          const av = askEntry ? askEntry[1] : 0;
 
-        const baseIdx = i * 6; // 2 vertices * 3 coords
-        
-        // Bid Area: X = -3
-        // Bottom vertex
-        bidPosArray[baseIdx + 0] = -3;
-        bidPosArray[baseIdx + 1] = 0;
-        bidPosArray[baseIdx + 2] = z;
-        // Top vertex
-        bidPosArray[baseIdx + 3] = -3;
-        bidPosArray[baseIdx + 4] = hB;
-        bidPosArray[baseIdx + 5] = z;
+          const hB = Math.max(0.05, (bv / maxVol) * BAR_MAX_H);
+          const hA = Math.max(0.05, (av / maxVol) * BAR_MAX_H);
 
-        // Ask Area: X = 3
-        askPosArray[baseIdx + 0] = 3;
-        askPosArray[baseIdx + 1] = 0;
-        askPosArray[baseIdx + 2] = z;
-        // Top vertex
-        askPosArray[baseIdx + 3] = 3;
-        askPosArray[baseIdx + 4] = hA;
-        askPosArray[baseIdx + 5] = z;
+          // Level 0 = tightest (closest to mid), each step moves outward
+          const xB = -(lvl + 0.5) * LEVEL_GAP;
+          const xA =  (lvl + 0.5) * LEVEL_GAP;
 
-        // Top lines
-        const lineIdx = i * 3;
-        bidLineArray[lineIdx + 0] = -3;
-        bidLineArray[lineIdx + 1] = hB;
-        bidLineArray[lineIdx + 2] = z;
-        
-        askLineArray[lineIdx + 0] = 3;
-        askLineArray[lineIdx + 1] = hA;
-        askLineArray[lineIdx + 2] = z;
+          const idx = t * MAX_LEVELS + lvl;
+
+          // Bid bar
+          _dummy.position.set(xB, hB / 2, z);
+          _dummy.scale.set(1, hB, 1);
+          _dummy.updateMatrix();
+          bidBarMesh.setMatrixAt(idx, _dummy.matrix);
+          _col.copy(_bidBright).lerp(_bidDim, alpha);
+          bidBarMesh.setColorAt(idx, _col);
+
+          // Ask bar
+          _dummy.position.set(xA, hA / 2, z);
+          _dummy.scale.set(1, hA, 1);
+          _dummy.updateMatrix();
+          askBarMesh.setMatrixAt(idx, _dummy.matrix);
+          _col.copy(_askBright).lerp(_askDim, alpha);
+          askBarMesh.setColorAt(idx, _col);
+        }
       }
 
-      bidAreaMesh.geometry.attributes.position.needsUpdate = true;
-      askAreaMesh.geometry.attributes.position.needsUpdate = true;
-      bidTopLine.geometry.attributes.position.needsUpdate = true;
-      askTopLine.geometry.attributes.position.needsUpdate = true;
+      bidBarMesh.instanceMatrix.needsUpdate = true;
+      askBarMesh.instanceMatrix.needsUpdate = true;
+      if (bidBarMesh.instanceColor) bidBarMesh.instanceColor.needsUpdate = true;
+      if (askBarMesh.instanceColor) askBarMesh.instanceColor.needsUpdate = true;
     }
 
 
@@ -2911,6 +3339,7 @@
     // Bootstrap
     // ============================================================
     initMainChart();
+    initRsiChart();
     initPfChart();
     init3DBook();
     connect();

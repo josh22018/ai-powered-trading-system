@@ -7,19 +7,20 @@ All thresholds are intentionally conservative for a prototype engine.
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, Tuple
+from typing import List, Optional, Tuple
 
+from config import get as cfg
 from shared.state import EngineState, Position, RiskStatus
 
 # ---------------------------------------------------------------------------
-# Risk limits (tunable constants)
+# Risk limits — sourced from config.json, with safe fallbacks
 # ---------------------------------------------------------------------------
 
-MAX_POSITION_VALUE   = 50_000.0    # max market value of any single position ($)
-MAX_TOTAL_DRAWDOWN   = -10.0       # max portfolio drawdown (%)
-MAX_SPREAD_PCT_TRADE = 1.5         # don't enter when spread > 1.5% of mid
-MIN_CONFIDENCE       = 0.45        # minimum oracle confidence to trade
-MAX_TRADES_PER_TICKER = 20         # circuit breaker: max trades per ticker
+MAX_POSITION_VALUE   = cfg('risk', 'max_position_value',   50_000.0)
+MAX_TOTAL_DRAWDOWN   = cfg('risk', 'max_total_drawdown',   -10.0)
+MAX_SPREAD_PCT_TRADE = cfg('risk', 'max_spread_pct',       1.5)
+MIN_CONFIDENCE       = cfg('risk', 'min_confidence',       0.1)
+MAX_TRADES_PER_TICKER = cfg('risk', 'max_trades_per_ticker', 20)
 
 
 # ---------------------------------------------------------------------------

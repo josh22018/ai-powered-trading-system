@@ -1,0 +1,19 @@
+{
+  "risk": {
+    "max_position_value": 50000,
+    "max_total_drawdown": -10.0,
+    "max_spread_pct": 1.5,
+    "min_confidence": 0.1,
+    "max_trades_per_ticker": 20
+  },
+  "position": {
+    "sl_pct": 0.015,
+    "tp_pct": 0.030,
+    "trail_pct": 0.010,
+    "default_shares": 100
+  },
+  "news": {
+    "refresh_interval": 300,
+    "max_headlines": 5
+  }
+}

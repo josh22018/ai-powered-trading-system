@@ -4,6 +4,7 @@ Forces high volatility and momentum to trigger Oracle BUY/SELL signals.
 """
 
 import asyncio
+import json
 import logging
 import os
 import signal
@@ -29,13 +30,14 @@ logging.basicConfig(
 )
 log = logging.getLogger('kairos.orchestrator')
 
-from agents.analyst.analyst        import AnalystAgent
-from agents.guardian.guardian      import GuardianAgent
-from agents.oracle.oracle          import OracleAgent
-from agents.strategist.strategist  import StrategistAgent
-from agents.analyst.sentiment_agent import SentimentAgent
-from dashboard.backend.app         import create_app
-from shared.state                  import EngineState
+from agents.analyst.analyst          import AnalystAgent
+from agents.analyst.news_agent       import NewsAgent
+from agents.guardian.guardian        import GuardianAgent
+from agents.oracle.oracle            import OracleAgent
+from agents.strategist.strategist    import StrategistAgent
+from agents.analyst.sentiment_agent  import SentimentAgent
+from dashboard.backend.app           import create_app
+from shared.state                    import EngineState
 
 # Adjust thresholds for more trades in SIM mode
 import agents.oracle.signals as sig_mod
@@ -116,6 +118,31 @@ async def aggressive_feed_pump(state: EngineState) -> None:
             
         await asyncio.sleep(0.2)
 
+_TRADE_LOG_PATH = Path('trades.jsonl')
+
+
+def _load_trade_history(state: EngineState) -> None:
+    """Replay trades.jsonl into state so P&L is preserved across restarts."""
+    if not _TRADE_LOG_PATH.exists():
+        return
+    loaded = 0
+    total_pnl = 0.0
+    for line in _TRADE_LOG_PATH.read_text().splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            rec = json.loads(line)
+            state.trade_log.append(rec)
+            total_pnl += rec.get('pnl', 0.0)
+            loaded += 1
+        except Exception:
+            pass
+    if loaded:
+        state.realized_pnl_total = total_pnl
+        log.info('Session restore: %d trades loaded, realized P&L ₹%.2f', loaded, total_pnl)
+
+
 async def main() -> None:
     print('=' * 62)
     print('  Kairos X  —  AGGRESSIVE SIMULATOR')
@@ -124,8 +151,10 @@ async def main() -> None:
     print()
 
     state = EngineState(TICKERS)
-    
+    _load_trade_history(state)
+
     analyst    = AnalystAgent(state)
+    news       = NewsAgent(state)
     sentiment  = SentimentAgent(state)
     oracle     = OracleAgent(state)
     strategist = StrategistAgent(state)
@@ -134,6 +163,7 @@ async def main() -> None:
     tasks = [
         asyncio.create_task(aggressive_feed_pump(state), name='feed'),
         asyncio.create_task(analyst.run(),               name='analyst'),
+        asyncio.create_task(news.run(),                  name='news'),
         asyncio.create_task(sentiment.run(),             name='sentiment'),
         asyncio.create_task(oracle.run(),                name='oracle'),
         asyncio.create_task(strategist.run(),            name='strategist'),

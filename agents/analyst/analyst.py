@@ -15,7 +15,9 @@ from typing import Any, Dict, List
 from agents.analyst.indicators import (
     order_imbalance,
     spread_pct,
+    update_bb,
     update_ema,
+    update_rsi,
     update_vwap,
 )
 from shared.state import EngineState, IndicatorSnapshot
@@ -50,8 +52,10 @@ class AnalystAgent:
         self._ema_alpha     = ema_alpha
 
         # Per-ticker persistent state for stateful indicators
-        self._ema_state:  Dict[str, Dict[str, float]] = {}
-        self._vwap_state: Dict[str, Dict[str, float]] = {}
+        self._ema_state:  Dict[str, Dict[str, Any]] = {}
+        self._vwap_state: Dict[str, Dict[str, Any]] = {}
+        self._rsi_state:  Dict[str, Dict[str, Any]] = {}
+        self._bb_state:   Dict[str, Dict[str, Any]] = {}
 
     async def run(self) -> None:
         """
@@ -93,13 +97,15 @@ class AnalystAgent:
             if ticker not in self._ema_state:
                 self._ema_state[ticker]  = {}
                 self._vwap_state[ticker] = {}
+                self._rsi_state[ticker]  = {}
+                self._bb_state[ticker]   = {}
 
-            ema, momentum = update_ema(
-                mid, self._ema_state[ticker], alpha=self._ema_alpha
-            )
-            vwap = update_vwap(snap, self._vwap_state[ticker])
-            imb  = order_imbalance(snap)
-            sprd = spread_pct(snap)
+            ema, momentum = update_ema(mid, self._ema_state[ticker], alpha=self._ema_alpha)
+            vwap          = update_vwap(snap, self._vwap_state[ticker])
+            imb           = order_imbalance(snap)
+            sprd          = spread_pct(snap)
+            rsi           = update_rsi(mid, self._rsi_state[ticker])
+            bb_upper, bb_mid, bb_lower = update_bb(mid, self._bb_state[ticker])
 
             bids = snap.get('bids', [])
             asks = snap.get('asks', [])
@@ -120,6 +126,10 @@ class AnalystAgent:
                 ema_price=ema,
                 momentum=momentum,
                 vwap=vwap,
+                rsi=rsi,
+                bb_upper=bb_upper,
+                bb_mid=bb_mid,
+                bb_lower=bb_lower,
             )
 
         async with self._state.lock_indicators:

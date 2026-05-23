@@ -14,6 +14,7 @@ import onnxruntime as ort
 import numpy as np
 
 from agents.strategist.position import (
+    POSITION_SIZE_SHARES,
     close_position,
     mark_to_market,
     open_position,
@@ -24,8 +25,6 @@ from shared.state import EngineState
 
 log = logging.getLogger(__name__)
 
-# Stop-loss: close if unrealized loss exceeds this amount
-MAX_LOSS_PER_TRADE = -300.0   # -₹300 per position
 
 class StrategistAgent:
     def __init__(
@@ -35,10 +34,10 @@ class StrategistAgent:
     ) -> None:
         self._state         = state
         self._poll_interval = poll_interval
-        
+
         # Live Execution hook
         self.live_executor = UpstoxExecutor()
-        
+
         # RL Model Hook (Neuro Layer)
         onnx_path = "models/strategist.onnx"
         if os.path.exists(onnx_path):
@@ -47,6 +46,27 @@ class StrategistAgent:
         else:
             self._ort_session = None
             log.warning(f"No ONNX model found at {onnx_path}, falling back to rule-based.")
+
+    def _kelly_shares(self) -> int:
+        """
+        Half-Kelly position sizing based on recent trade history.
+        Falls back to POSITION_SIZE_SHARES until 10+ trades are logged.
+        """
+        trades = list(self._state.trade_log)[-50:]
+        if len(trades) < 10:
+            return POSITION_SIZE_SHARES
+        pnls   = [t['pnl'] for t in trades]
+        wins   = [p for p in pnls if p > 0]
+        losses = [p for p in pnls if p < 0]
+        if not wins or not losses:
+            return POSITION_SIZE_SHARES
+        p       = len(wins) / len(pnls)
+        avg_win = sum(wins) / len(wins)
+        avg_loss = abs(sum(losses) / len(losses))
+        b       = avg_win / avg_loss
+        kelly   = (p * b - (1 - p)) / b
+        half_k  = max(0.25, min(2.0, kelly / 2))
+        return max(10, int(POSITION_SIZE_SHARES * half_k))
 
     async def run(self) -> None:
         log.info('Strategist agent started.')
@@ -100,35 +120,64 @@ class StrategistAgent:
                     rl_action = int(np.argmax(outputs[0])) # 0=HOLD, 1=BUY, 2=SELL
 
                 # 2. Symbolic Layer: Safety & Execution Rules
+
+                # Emergency halt — Guardian ordered liquidation
                 if halted and pos:
                     side_closed = pos.side
-                    pnl, summary = close_position(self._state, ticker, mid)
+                    _, summary = close_position(self._state, ticker, mid, reason='EMERGENCY_HALT')
                     self._state.emit('strategist', f'EMERGENCY HALT: {summary}')
                     exec_side = "SELL" if side_closed == "LONG" else "BUY"
                     self.live_executor.place_order(ticker, exec_side, quantity=1, price=mid)
                     continue
 
-                if pos and pos.unrealized_pnl < MAX_LOSS_PER_TRADE:
-                    side_closed = pos.side
-                    pnl, summary = close_position(self._state, ticker, mid)
-                    self._state.emit('strategist', f'STOP-LOSS HIT: {summary}')
-                    exec_side = "SELL" if side_closed == "LONG" else "BUY"
-                    self.live_executor.place_order(ticker, exec_side, quantity=1, price=mid)
-                    continue
+                # Per-position SL / TP / trailing-stop checks
+                if pos:
+                    exit_reason = None
+                    if pos.stop_loss and (
+                        (pos.side == 'LONG'  and mid <= pos.stop_loss) or
+                        (pos.side == 'SHORT' and mid >= pos.stop_loss)
+                    ):
+                        exit_reason = 'STOP_LOSS'
+                    elif pos.take_profit and (
+                        (pos.side == 'LONG'  and mid >= pos.take_profit) or
+                        (pos.side == 'SHORT' and mid <= pos.take_profit)
+                    ):
+                        exit_reason = 'TAKE_PROFIT'
+                    elif pos.trailing_stop_distance:
+                        td = pos.trailing_stop_distance
+                        trail_level = (
+                            pos.peak_favorable_price - td if pos.side == 'LONG'
+                            else pos.peak_favorable_price + td
+                        )
+                        if (
+                            (pos.side == 'LONG'  and mid <= trail_level) or
+                            (pos.side == 'SHORT' and mid >= trail_level)
+                        ):
+                            exit_reason = 'TRAILING_STOP'
 
-                if halted: continue
+                    if exit_reason:
+                        side_closed = pos.side
+                        _, summary = close_position(self._state, ticker, mid, reason=exit_reason)
+                        self._state.emit('strategist', f'{exit_reason}: {summary}')
+                        exec_side = "SELL" if side_closed == "LONG" else "BUY"
+                        self.live_executor.place_order(ticker, exec_side, quantity=1, price=mid)
+                        continue
+
+                if halted:
+                    continue
 
                 # Entry logic (Neuro RL)
                 if not pos:
-                    if rl_action == 1: # RL says BUY
-                        open_position(self._state, ticker, 'LONG', mid)
-                        self._state.emit('strategist', f'RL-ENTER LONG {ticker} @ ₹{mid:.2f}')
+                    shares = self._kelly_shares()
+                    if rl_action == 1:   # RL says BUY
+                        open_position(self._state, ticker, 'LONG', mid, shares=shares)
+                        self._state.emit('strategist', f'RL-ENTER LONG {ticker} @ ₹{mid:.2f} x{shares}')
                         self.live_executor.place_order(ticker, "BUY", quantity=1, price=mid)
                     elif rl_action == 2: # RL says SELL
-                        open_position(self._state, ticker, 'SHORT', mid)
-                        self._state.emit('strategist', f'RL-ENTER SHORT {ticker} @ ₹{mid:.2f}')
+                        open_position(self._state, ticker, 'SHORT', mid, shares=shares)
+                        self._state.emit('strategist', f'RL-ENTER SHORT {ticker} @ ₹{mid:.2f} x{shares}')
                         self.live_executor.place_order(ticker, "SELL", quantity=1, price=mid)
-                
+
                 # Exit logic (Neuro-Symbolic blend)
                 else:
                     should_exit = (
@@ -137,9 +186,10 @@ class StrategistAgent:
                     )
                     if should_exit:
                         side_closed = pos.side
-                        pnl, summary = close_position(self._state, ticker, mid)
+                        _, summary = close_position(self._state, ticker, mid, reason='SIGNAL')
                         self._state.emit('strategist', f'RL/ORACLE EXIT: {summary}')
                         exec_side = "SELL" if side_closed == "LONG" else "BUY"
                         self.live_executor.place_order(ticker, exec_side, quantity=1, price=mid)
 
+        self._state.record_equity()
         self._state.agent_ticks['strategist'] += 1
