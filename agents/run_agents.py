@@ -30,7 +30,7 @@ from agents.guardian.guardian_agent import GuardianAgent
 from agents.strategist.strategist_agent import StrategistAgent
 
 ITCH_FILE    = str(Path.home() / 'kairos-x' / 'data' / 'sample.NASDAQ_ITCH50')
-TICKERS      = ['AAPL', 'MSFT', 'GOOGL']
+TICKERS      = ['RELIANCE', 'TCS', 'INFY', 'SBIN', 'BHARTIARTL']
 PORTFOLIO_PATH = str(Path.home() / 'kairos-x' / 'shared' / 'portfolio.json')
 DEMO_ITERS   = 100
 

@@ -16,7 +16,7 @@ last order-book state so the dashboard stays live for inspection.
 
 Environment variables (all optional):
   ITCH_FILE     path to ITCH 5.0 binary  (default: ~/kairos-x/data/sample.NASDAQ_ITCH50)
-  TICKERS       comma-separated tickers  (default: AAPL,MSFT,GOOGL)
+  TICKERS       comma-separated tickers  (default: RELIANCE,TCS,INFY,SBIN,BHARTIARTL)
   MAX_MSG       max messages to parse    (default: unlimited)
   DASHBOARD_PORT uvicorn port           (default: 8000)
   DASHBOARD_HOST uvicorn host           (default: 127.0.0.1)
@@ -39,7 +39,7 @@ if str(_ROOT) not in sys.path:
 # ---- Config ----
 _DEFAULT_FILE = str(Path.home() / 'kairos-x' / 'data' / 'sample.NASDAQ_ITCH50')
 ITCH_FILE      = os.environ.get('ITCH_FILE', _DEFAULT_FILE)
-TICKERS        = [t.strip() for t in os.environ.get('TICKERS', 'AAPL,MSFT,GOOGL').split(',') if t.strip()]
+TICKERS        = [t.strip() for t in os.environ.get('TICKERS', 'RELIANCE,TCS,INFY,SBIN,BHARTIARTL').split(',') if t.strip()]
 _max_raw       = os.environ.get('MAX_MSG', '').strip()
 MAX_MSG        = int(_max_raw) if _max_raw else None
 DASHBOARD_PORT = int(os.environ.get('DASHBOARD_PORT', '5001'))
@@ -55,6 +55,7 @@ log = logging.getLogger('kairos.orchestrator')
 
 # ---- Imports (after sys.path is set) ----
 from agents.analyst.analyst        import AnalystAgent
+from agents.analyst.news_agent     import NewsAgent
 from agents.guardian.guardian      import GuardianAgent
 from agents.oracle.oracle          import OracleAgent
 from agents.strategist.strategist  import StrategistAgent
@@ -177,16 +178,18 @@ async def main() -> None:
     rb    = RingBuffer(name='kairos_ring', create=True)
 
     # Agent instances
-    analyst   = AnalystAgent(state)
-    oracle    = OracleAgent(state)
+    analyst    = AnalystAgent(state)
+    news       = NewsAgent(state)
+    oracle     = OracleAgent(state)
     strategist = StrategistAgent(state)
-    guardian  = GuardianAgent(state)
+    guardian   = GuardianAgent(state)
 
     # Gather all long-running coroutines
     tasks = [
         asyncio.create_task(run_feed(obm, rb),          name='feed'),
         asyncio.create_task(snapshot_pump(rb, state),   name='pump'),
         asyncio.create_task(analyst.run(),               name='analyst'),
+        asyncio.create_task(news.run(),                  name='news'),
         asyncio.create_task(oracle.run(),                name='oracle'),
         asyncio.create_task(strategist.run(),            name='strategist'),
         asyncio.create_task(guardian.run(),              name='guardian'),

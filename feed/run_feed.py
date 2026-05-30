@@ -9,7 +9,7 @@ Environment variables:
     ITCH_FILE   Path to the ITCH 5.0 binary file
                 (default: ~/kairos-x/data/sample.NASDAQ_ITCH50)
     TICKERS     Comma-separated ticker list
-                (default: AAPL,MSFT,GOOGL)
+                (default: RELIANCE,TCS,INFY,SBIN,BHARTIARTL)
     MAX_MSG     Maximum messages to parse — empty = no limit
 """
 
@@ -39,7 +39,7 @@ logging.basicConfig(
 # Config
 # ---------------------------------------------------------------------------
 _DEFAULT_FILE    = str(Path.home() / 'kairos-x' / 'data' / 'sample.NASDAQ_ITCH50')
-_DEFAULT_TICKERS = ['AAPL', 'MSFT', 'GOOGL']
+_DEFAULT_TICKERS = ['RELIANCE', 'TCS', 'INFY', 'SBIN', 'BHARTIARTL']
 
 ITCH_FILE = os.environ.get('ITCH_FILE', _DEFAULT_FILE)
 TICKERS   = [t.strip() for t in os.environ.get('TICKERS', ','.join(_DEFAULT_TICKERS)).split(',') if t.strip()]
